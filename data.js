@@ -1,27 +1,29 @@
 // Muscle groups, matching the muscle ids in exercises.json. `back` = seen best from behind.
 export const GROUPS = {
-  neck: { label: 'Neck', match: /sternocleido|scalenus|splenius|semispinalis capitis|hyoid|sternothyroid/ },
-  traps: { label: 'Traps', back: true, match: /descending part of trapezius|levator scapulae/ },
-  shoulders: { label: 'Shoulders', match: /deltoid|infraspinatus|supraspinatus|teres minor/ },
-  chest: { label: 'Chest', match: /pectoralis|serratus anterior/ },
-  biceps: { label: 'Biceps', match: /biceps brachii|brachialis/ },
-  triceps: { label: 'Triceps', back: true, match: /triceps brachii|anconeus/ },
-  forearms: { label: 'Forearms', match: /brachioradialis|carpi|pronator|supinator|palmaris|pollicis longus|extensor (pollicis|digiti|indicis)|extensor digitorum$|flexor digitorum (superficialis|profundus)/ },
-  abdominals: { label: 'Abs', match: /abdominis|oblique$|linea alba/ },
-  lats: { label: 'Lats', back: true, match: /latissimus|teres major/ },
-  'middle back': { label: 'Middle back', back: true, match: /(transverse|ascending) part of trapezius|rhomboid/ },
-  'lower back': { label: 'Lower back', back: true, match: /lumborum|longissimus thoracis|thoracolumbar/ },
-  glutes: { label: 'Glutes', back: true, match: /gluteus maximus/ },
-  abductors: { label: 'Outer hips', side: true, match: /gluteus (medius|minimus)|fasciae latae|iliotibial/ },
-  quadriceps: { label: 'Quads', match: /rectus femoris|vastus|sartorius/ },
-  adductors: { label: 'Inner thighs', match: /adductor (longus|magnus|brevis|minimus)|gracilis|pectineus/ },
-  hamstrings: { label: 'Hamstrings', back: true, match: /biceps femoris|semitendinosus|semimembranosus/ },
-  calves: { label: 'Calves', back: true, match: /gastrocnemius|soleus|calcaneal|tibialis|fibularis|plantaris|(digitorum|hallucis) longus/ },
+  neck: { label: 'Neck', parts: ['neck'] },
+  traps: { label: 'Traps', back: true, parts: ['trapezius_upper'] },
+  shoulders: { label: 'Shoulders', parts: ['shoulders', 'rotator_cuff'] },
+  chest: { label: 'Chest', parts: ['chest', 'serratus'] },
+  biceps: { label: 'Biceps', parts: ['biceps'] },
+  triceps: { label: 'Triceps', back: true, parts: ['triceps'] },
+  forearms: { label: 'Forearms', parts: ['forearm_flexors', 'forearm_extensors'] },
+  abdominals: { label: 'Abs', parts: ['abs', 'obliques', 'deep_core', 'linea_alba'] },
+  lats: { label: 'Lats', back: true, parts: ['lats', 'teres_major'] },
+  'middle back': { label: 'Middle back', back: true, parts: ['trapezius_middle', 'trapezius_lower', 'rhomboids'] },
+  'lower back': { label: 'Lower back', back: true, parts: ['lower_back', 'quadratus_lumborum', 'thoracolumbar_fascia'] },
+  glutes: { label: 'Glutes', back: true, parts: ['gluteus_maximus', 'hip_rotators'] },
+  abductors: { label: 'Outer hips', side: true, parts: ['gluteus_medius', 'gluteus_minimus', 'hip_abductors', 'iliotibial_tract'] },
+  quadriceps: { label: 'Quads', parts: ['quads', 'sartorius', 'patellar_ligament'] },
+  adductors: { label: 'Inner thighs', parts: ['adductors'] },
+  hamstrings: { label: 'Hamstrings', back: true, parts: ['hamstrings'] },
+  calves: { label: 'Calves', back: true, parts: ['calves', 'deep_calf', 'shins', 'peroneals', 'calcaneal_tendon'] },
 };
 
-export function groupOf(name) {
-  const n = name.toLowerCase().replace(/ \(\d\)$/, '').replace(/\b(left|right) /g, '');
-  return Object.keys(GROUPS).find((g) => GROUPS[g].match.test(n)) ?? null;
+/** Muscle group of a structure in assets/rig.json. A structure named in `parts` wins over its whole anatomical group. */
+export function groupOf({ id, group }) {
+  const name = id.replace(/_[lr]$/, '');
+  const find = (x) => Object.keys(GROUPS).find((g) => GROUPS[g].parts.includes(x));
+  return find(name) ?? find(group) ?? null;
 }
 
 export const EQUIP = { body: 'Bodyweight', db: 'Dumbbells', gym: 'Full gym' };

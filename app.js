@@ -1,3 +1,4 @@
+import { gearFor, isVariation, moveFor } from './moves.js';
 import { createBody } from './body3d.js';
 import { GROUPS, EQUIP, GOALS, buildWeek, exercisesFor, stretchesFor, warmupFor, swapFor, setsFor, trend } from './data.js';
 import { FOODS, ACTIVE, AIMS, calories, dayOfMeals } from './food.js';
@@ -26,14 +27,35 @@ let all = [];
 let byName = new Map();
 let body = null;
 
-const options = (key, map, current) => `<div class="pick" role="group">${Object.entries(map).map(([v, label]) => `<button data-set="${key}" data-value="${v}" aria-pressed="${String(current) === v}">${label}</button>`).join('')}</div>`;
+const SETTINGS = { part: 'Part of the session', equip: 'Equipment', days: 'Days a week', goal: 'Goal', unit: 'Units', sex: 'Formula', active: 'Training', aim: 'Goal' };
+const ICONS = {
+  swap: '<path d="M4 7h11m-3-3 3 3-3 3M16 13H5m3 3-3-3 3-3"/>',
+  log: '<path d="M10 4v12M4 10h12"/>',
+  drop: '<path d="m5.5 5.5 9 9m0-9-9 9"/>',
+};
+const icon = (name) => `<svg viewBox="0 0 20 20" aria-hidden="true">${ICONS[name]}</svg>`;
+const thumb = (e) => `<span class="thumb">${e?.images.length ? `<img src="${PHOTOS}${esc(e.images[0])}" alt="" width="850" height="567" loading="lazy">` : ''}</span>`;
+const capital = (s) => s[0].toUpperCase() + s.slice(1);
+const options = (key, map, current) => `<div class="seg" role="group" aria-label="${SETTINGS[key]}">${Object.entries(map).map(([v, label]) => `<button data-set="${key}" data-value="${v}" aria-pressed="${String(current) === v}">${label}</button>`).join('')}</div>`;
 const label = (m) => GROUPS[m]?.label ?? m;
 const today = () => new Date().toLocaleDateString('en-CA'); // YYYY-MM-DD, local
 const niceDate = (d) => new Date(`${d}T12:00`).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
 const toUnit = (kg) => Math.round((state.unit === 'kg' ? kg : kg / KG_PER_LB) * 10) / 10;
 
+function playMove(name) {
+  const e = byName.get(name);
+  ui.playing = e ? name : null;
+  if (e) body.play(moveFor(e), gearFor(e)); else body?.stop();
+  for (const b of panel.querySelectorAll('[data-play]')) {
+    const on = b.dataset.play === ui.playing;
+    b.textContent = on ? 'Stop' : 'Show the move';
+    b.classList.toggle('on', on);
+  }
+}
+
 function light() {
   if (!body) return;
+  if (ui.playing && !(ui.view === 'train' && $('details[open]', panel)?.dataset.name === ui.playing)) playMove(null);
   if (ui.view === 'week' && state.week) {
     const items = state.week[ui.day].items.map((i) => byName.get(i.name));
     body.show(items.flatMap((e) => e.primaryMuscles), items.flatMap((e) => e.secondaryMuscles));
@@ -52,7 +74,7 @@ function face(m) {
 }
 
 function row(e) {
-  return `<details name="ex" data-name="${esc(e.name)}"><summary>${esc(e.name)}<small>${esc(e.equipment === 'body only' ? e.level : `${e.equipment}, ${e.level}`)}</small></summary><div class="how"></div></details>`;
+  return `<details name="ex" data-name="${esc(e.name)}"><summary>${thumb(e)}<span>${esc(e.name)}<small>${esc(capital(e.equipment === 'body only' ? e.level : `${e.equipment ?? 'other'}, ${e.level}`))}</small></span></summary><div class="how"></div></details>`;
 }
 function fillRow(d) {
   const e = byName.get(d.dataset.name);
@@ -60,11 +82,11 @@ function fillRow(d) {
   if (how.childElementCount) return;
   const lift = !['stretching', 'cardio'].includes(e.category);
   how.innerHTML = `
+    ${moveFor(e) ? `<button class="main play" data-play="${esc(e.name)}">Show the move</button>${isVariation(e) ? '<p class="basic">The body shows the basic version. Follow the photos for this one.</p>' : ''}` : ''}
     ${e.images.length ? `<div class="photos">${e.images.slice(0, 2).map((src, i) => `<img src="${PHOTOS}${esc(src)}" alt="${esc(e.name)}, ${i ? 'end' : 'start'} position" width="850" height="567" loading="lazy">`).join('')}</div>` : ''}
     ${e.secondaryMuscles.length ? `<p class="helps">Also works ${e.secondaryMuscles.map((m) => label(m).toLowerCase()).join(', ')}</p>` : ''}
     <ol>${e.instructions.map((s) => `<li>${esc(s)}</li>`).join('')}</ol>
     ${lift ? `<div class="acts">${state.week ? `<label>Add to <select>${state.week.map((d2, i) => `<option value="${i}">${d2.day}</option>`).join('')}</select></label><button data-add>Add</button>` : '<button data-go="week">Build a week first</button>'}<button data-log="${esc(e.name)}">Log a set</button></div>` : ''}`;
-  how.querySelectorAll('img').forEach((img) => img.addEventListener('error', () => img.remove()));
 }
 
 function train() {
@@ -84,23 +106,28 @@ function train() {
 }
 
 function week() {
-  panel.innerHTML = `
-    <h2>My week</h2>
-    <div class="setup">
+  const setup = `<div class="setup">
       <span>Days</span>${options('days', { 2: 2, 3: 3, 4: 4, 5: 5 }, state.days)}
       <span>Equipment</span>${options('equip', EQUIP, state.equip)}
       <span>Goal</span>${options('goal', GOALS, state.goal)}
-    </div>
-    <button class="main" data-build>${state.week ? 'Rebuild my week' : 'Build my week'}</button>
-    ${state.week ? `${state.week.map((d, i) => `
+    </div>`;
+  if (!state.week) {
+    panel.innerHTML = `<h2>My week</h2><p class="note">Choose your days, equipment and goal. You can swap any exercise afterwards.</p>${setup}<button class="main" data-build>Build my week</button>`;
+    return;
+  }
+  const action = (kind, at, text) => `<button class="icon" data-${kind}="${esc(at)}" aria-label="${esc(text)}" title="${esc(text)}">${icon(kind)}</button>`;
+  panel.innerHTML = `
+    <h2>My week</h2>
+    <details id="setup" ${ui.setup ? 'open' : ''}><summary><span>${state.days} days, ${EQUIP[state.equip].toLowerCase()}, ${GOALS[state.goal].toLowerCase()}<small>Change the plan</small></span></summary>
+      ${setup}<button class="main" data-build>Rebuild my week</button></details>
+    ${state.week.map((d, i) => `
       <section class="day ${i === ui.day ? 'on' : ''}">
-        <h3><button data-day="${i}" aria-pressed="${i === ui.day}"><b>${d.day}</b> ${esc(d.title)}</button></h3>
-        <ul>${d.items.map((it, j) => `<li><span>${esc(it.name)}<small>${esc(it.sets)}</small></span>
-          <button data-swap="${i},${j}" aria-label="Swap ${esc(it.name)}">Swap</button><button data-log="${esc(it.name)}" aria-label="Log ${esc(it.name)}">Log</button><button data-drop="${i},${j}" aria-label="Remove ${esc(it.name)}">Remove</button></li>`).join('')}</ul>
+        <h3><button data-day="${i}" aria-pressed="${i === ui.day}"><b>${d.day}</b>${esc(d.title)}</button></h3>
+        <ul>${d.items.map((it, j) => `<li>${thumb(byName.get(it.name))}<span>${esc(it.name)}<small>${esc(it.sets)}</small></span>
+          ${action('swap', `${i},${j}`, `Swap ${it.name}`)}${action('log', it.name, `Log ${it.name}`)}${action('drop', `${i},${j}`, `Remove ${it.name}`)}</li>`).join('')}</ul>
       </section>`).join('')}
-      <p class="note">When you reach the top of the range on every set, add a little weight or one more rep next time.</p>
-      <div class="acts"><button data-print>Print</button><button data-copy>Copy as text</button></div>`
-    : '<p class="empty">Choose your days, equipment and goal. You can swap any exercise afterwards.</p>'}`;
+    <p class="note">When you reach the top of the range on every set, add a little weight or one more rep next time.</p>
+    <div class="acts"><button data-print>Print</button><button data-copy>Copy as text</button></div>`;
 }
 
 function chart({ weighted, points }) {
@@ -133,7 +160,7 @@ function log() {
   ui.logName ??= names[0] ?? 'Pushups';
   const mine = state.log.filter((l) => l.name === ui.logName).sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : b.id - a.id));
   panel.innerHTML = `
-    <h2>Progress</h2>
+    <div class="head"><h2>Progress</h2>${options('unit', { kg: 'kg', lb: 'lb' }, state.unit)}</div>
     <form id="logform">
       <label class="full">Exercise<input name="name" list="names" value="${esc(ui.logName)}" required autocomplete="off"></label>
       <datalist id="names">${[...new Set([...names, ...all.map((e) => e.name)])].map((n) => `<option value="${esc(n)}">`).join('')}</datalist>
@@ -142,7 +169,6 @@ function log() {
       <label>Date<input name="date" type="date" max="${today()}" value="${today()}" required></label>
       <button class="main full">Save set</button>
     </form>
-    ${options('unit', { kg: 'kg', lb: 'lb' }, state.unit)}
     ${mine.length ? `${chart(trend(mine))}
       <table><thead><tr><th>Date</th><th>Weight</th><th>Reps</th><th><span class="sr">Delete</span></th></tr></thead><tbody>
       ${mine.map((l) => `<tr><td>${niceDate(l.date)}</td><td>${l.kg ? `${toUnit(l.kg)} ${state.unit}` : 'Body'}</td><td>${l.reps}</td><td><button data-del="${l.id}" aria-label="Delete set from ${niceDate(l.date)}">Delete</button></td></tr>`).join('')}</tbody></table>`
@@ -158,8 +184,8 @@ function foodResult() {
   const day = dayOfMeals(state.likes, t, ui.turn);
   const got = day && { kcal: day.reduce((s, m) => s + m.kcal, 0), p: day.reduce((s, m) => s + m.p, 0) };
   const short = day && [got.kcal < t.kcal * 0.95 && 'calories', got.p < t.protein * 0.8 && 'protein'].filter(Boolean).join(' and ');
-  return `<p class="kcal"><b>${t.kcal.toLocaleString()}</b> kcal a day</p>
-    <p>${t.protein} g protein, ${t.carbs} g carbs, ${t.fat} g fat</p>
+  return `<div class="card"><p class="kcal"><b>${t.kcal.toLocaleString()}</b> kcal a day</p>
+    <ul class="macros"><li><b>${t.protein} g</b> protein</li><li><b>${t.carbs} g</b> carbs</li><li><b>${t.fat} g</b> fat</li></ul></div>
     <p class="note">${state.aim === 'keep' ? 'An estimate of what keeps your weight steady.' : `About ${t.keep.toLocaleString()} would keep your weight steady.`} Weigh yourself for two or three weeks and adjust.</p>
     <h3 class="sub">A day of meals</h3>
     ${day ? `${day.map((m) => `<section class="meal"><h4>${m.title}<small>${m.kcal} kcal, ${m.p} g protein</small></h4>
@@ -173,8 +199,7 @@ function food() {
   const inches = state.cm ? Math.round(state.cm / 2.54) : null;
   const num = (name, text, v, min, max) => `<label>${text}<input name="${name}" type="number" inputmode="decimal" min="${min}" max="${max}" step="any" value="${v ?? ''}"></label>`;
   panel.innerHTML = `
-    <h2>Food</h2>
-    ${options('unit', { kg: 'kg, cm', lb: 'lb, ft' }, state.unit)}
+    <div class="head"><h2>Food</h2>${options('unit', { kg: 'kg, cm', lb: 'lb, ft' }, state.unit)}</div>
     <form id="you" class="${metric ? '' : 'four'}">
       ${num('age', 'Age', state.age, 18, 100)}
       ${metric ? num('cm', 'Height (cm)', state.cm && Math.round(state.cm), 120, 230) : num('ft', 'Height (ft)', inches && Math.floor(inches / 12), 3, 7) + num('inch', '(in)', inches && inches % 12, 0, 11)}
@@ -221,6 +246,10 @@ document.addEventListener('click', async (ev) => {
   if (d.view) go(d.view);
   else if (d.go) go(d.go);
   else if (d.turn) body?.turn(+d.turn);
+  else if (d.play) {
+    if (!body) return toast('The 3D body is still loading.');
+    playMove(d.play === ui.playing ? null : d.play);
+  }
   else if (d.set) {
     state[d.set] = d.set === 'days' ? +d.value : d.value;
     ui.all = false;
@@ -266,7 +295,12 @@ document.addEventListener('click', async (ev) => {
     try { await navigator.clipboard.writeText(text); toast('Copied.'); } catch { toast('The browser blocked copying. Use Print instead.'); }
   }
 });
-panel.addEventListener('toggle', (ev) => { if (ev.target.open) fillRow(ev.target); light(); }, true);
+panel.addEventListener('toggle', (ev) => {
+  if (ev.target.id === 'setup') { ui.setup = ev.target.open; return; }
+  if (ev.target.open) fillRow(ev.target);
+  light();
+}, true);
+panel.addEventListener('error', (ev) => { if (ev.target.tagName === 'IMG') ev.target.remove(); }, true);
 panel.addEventListener('change', (ev) => {
   if (ev.target.name === 'name' && byName.has(ev.target.value)) { ui.logName = ev.target.value; render(); $('[name=weight]').focus(); }
 });
