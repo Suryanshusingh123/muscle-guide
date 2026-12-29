@@ -81,7 +81,7 @@ ol li { margin-bottom: 6px; }
 .day b { width: 48px; padding: 3px 0; border-radius: 7px; background: var(--chip); color: var(--soft); font-size: .8125rem; text-align: center; }
 .day ul { list-style: none; padding: 0; }
 .day li { display: flex; align-items: center; gap: 2px; padding: 8px 0; border-bottom: 1px solid var(--line); } .day li .thumb { margin-right: 12px; }
-.day li span:not(.thumb) { flex: 1; min-width: 0; padding-right: 6px; line-height: 1.35; font-weight: 500; }
+.day li > span:not(.thumb) { flex: 1; min-width: 0; padding-right: 6px; line-height: 1.35; font-weight: 500; }
 .icon { flex: none; width: 36px; border-radius: 8px; color: var(--soft); } .icon:hover { background: var(--chip); color: var(--ink); }
 .icon svg { display: block; width: 18px; margin: auto; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
 td button { color: var(--soft); font-size: .875rem; }
@@ -92,6 +92,20 @@ td button:hover { color: var(--flesh); }
 .kcal { color: var(--soft); } .kcal b { font-size: 2.5rem; font-weight: 600; line-height: 1.1; letter-spacing: -.03em; color: var(--ink); }
 .macros { display: flex; gap: 28px; list-style: none; padding: 0; margin-top: 10px; color: var(--soft); font-size: .875rem; } .macros b { display: block; font-size: 1.0625rem; font-weight: 600; color: var(--ink); }
 .sub { font-size: 1.25rem; font-weight: 600; margin: 24px 0 8px; }
+/* one, two or three bars, plus the word, so the level never depends on colour */
+.level { display: inline-block; margin-right: 12px; white-space: nowrap; font-weight: 500; color: var(--level); }
+.level i { display: inline-block; width: 3px; height: 5px; margin-right: 2px; border-radius: 1px; background: currentColor; }
+.level i:nth-child(2) { height: 8px; }
+.level i:nth-child(3) { height: 11px; margin-right: 6px; }
+.sets { display: inline-block; }
+.beginner { --level: #7fc79a; }
+.intermediate { --level: #e3b45c; }
+.expert { --level: #f58a76; }
+.beginner i:nth-child(n+2), .intermediate i:nth-child(3) { opacity: .3; }
+.parts { margin: 12px 0 0; }
+.list > .sub { margin: 20px 0 0; }
+.more { color: var(--flesh); font-size: .9375rem; font-weight: 500; }
+.more:hover { text-decoration: underline; }
 .kind { color: var(--soft); margin: 12px 0 6px; }
 .meal { border-top: 1px solid var(--line); padding: 10px 0; }
 .meal h4 { display: flex; justify-content: space-between; align-items: baseline; font-size: 1rem; font-weight: 600; }
@@ -117,6 +131,7 @@ footer { margin-top: 36px; font-size: .8125rem; color: var(--soft); } footer a {
 .toast:empty { display: none; }
 
 @media (max-width: 860px) {
+  .parts button { min-height: 44px; }
   body { grid-template-columns: minmax(0, 1fr); grid-template-rows: 46dvh minmax(0, 1fr); }
   main { padding: 0 20px 24px; scrollbar-gutter: auto; }
   nav { margin-bottom: 18px; padding-top: 4px; }

@@ -1,4 +1,5 @@
 import { gearFor, isVariation, moveFor } from './moves.js';
+import { PARTS, partsFor } from './parts.js';
 import { createBody } from './body3d.js';
 import { GROUPS, EQUIP, GOALS, buildWeek, exercisesFor, stretchesFor, warmupFor, swapFor, setsFor, trend } from './data.js';
 import { FOODS, ACTIVE, AIMS, calories, dayOfMeals } from './food.js';
@@ -65,16 +66,20 @@ function light() {
   } else if (ui.view === 'food') body.show([]);
   else {
     const open = ui.view === 'train' && $('details[open]', panel);
-    body.show([state.muscle], open ? byName.get(open.dataset.name).secondaryMuscles : []);
+    const e = open && byName.get(open.dataset.name);
+    const regions = state.part !== 'lift' ? [] : e ? partsFor(e, state.muscle) : ui.region ? [ui.region] : [];
+    body.show([state.muscle], e ? e.secondaryMuscles : [], regions.flatMap((r) => PARTS[state.muscle][r].lit));
   }
 }
-function face(m) {
+function face(m, back = GROUPS[m].back) {
   const g = GROUPS[m];
-  body?.turn(g.back ? 155 : g.side ? 80 : -20);
+  body?.turn(back ? 155 : g.side ? 80 : -20);
 }
 
+const LEVELS = { beginner: 'Beginner', intermediate: 'Intermediate', expert: 'Advanced' };
+const level = (e) => `<span class="level ${e.level}"><i></i><i></i><i></i>${LEVELS[e.level]}</span>`;
 function row(e) {
-  return `<details name="ex" data-name="${esc(e.name)}"><summary>${thumb(e)}<span>${esc(e.name)}<small>${esc(capital(e.equipment === 'body only' ? e.level : `${e.equipment ?? 'other'}, ${e.level}`))}</small></span></summary><div class="how"></div></details>`;
+  return `<details name="ex" data-name="${esc(e.name)}"><summary>${thumb(e)}<span>${esc(e.name)}<small>${level(e)}${e.equipment === 'body only' ? '' : esc(capital(e.equipment ?? 'other'))}</small></span></summary><div class="how"></div></details>`;
 }
 function fillRow(d) {
   const e = byName.get(d.dataset.name);
@@ -91,18 +96,28 @@ function fillRow(d) {
 
 function train() {
   const m = state.muscle;
+  const parts = PARTS[m];
   const lists = { warm: () => warmupFor(m).map((n) => byName.get(n)), lift: () => exercisesFor(all, m, state.equip), stretch: () => stretchesFor(all, m) };
-  const list = lists[state.part]();
-  const shown = ui.all ? list : list.slice(0, 8);
+  const whole = lists[state.part]();
+  const split = state.part === 'lift' && parts;
+  if (!split) ui.region = null;
+  const list = ui.region ? whole.filter((e) => partsFor(e, m).includes(ui.region)) : whole;
   const note = { warm: 'Five easy minutes first, such as a brisk walk. Then 10 slow reps of each.', stretch: 'After training. Hold each stretch for 20 to 30 seconds.' }[state.part];
+  // Under "All", one short section per part; an exercise that works two parts sits under the first.
+  const sections = split && !ui.region
+    ? Object.entries(parts).map(([id, p]) => [id, p.label, whole.filter((e) => partsFor(e, m)[0] === id), whole.filter((e) => partsFor(e, m).includes(id)).length]).filter(([, , l]) => l.length)
+    : null;
+  const shown = ui.all ? list : list.slice(0, 8);
   panel.innerHTML = `
     <h2><button id="muscle" aria-expanded="false" aria-controls="muscles"><span class="sr">Muscle: </span>${label(m)}</button></h2>
     <div id="muscles" class="muscles" role="group" aria-label="Choose a muscle" hidden>${Object.keys(GROUPS).map((g) => `<button data-muscle="${g}" aria-pressed="${g === m}">${label(g)}</button>`).join('')}</div>
     ${options('part', { warm: 'Warm-up', lift: 'Exercises', stretch: 'Stretch' }, state.part)}
     ${state.part === 'lift' ? options('equip', EQUIP, state.equip) : `<p class="note">${note}</p>`}
-    <div class="list">${shown.map(row).join('')}</div>
-    ${list.length ? '' : `<p class="empty">There are no ${EQUIP[state.equip].toLowerCase()} exercises for ${label(m).toLowerCase()} in this list. <button class="link" data-set="equip" data-value="gym">Show full gym</button></p>`}
-    ${list.length > shown.length ? `<button class="wide" data-all>Show all ${list.length}</button>` : ''}`;
+    ${split ? `<div class="pick parts" role="group" aria-label="Part of the muscle"><button data-region="" aria-pressed="${!ui.region}">All</button>${Object.entries(parts).map(([id, p]) => `<button data-region="${id}" aria-pressed="${ui.region === id}">${p.label}</button>`).join('')}</div>` : ''}
+    ${sections ? sections.map(([id, name, l, total]) => `<section class="list"><h3 class="sub">${name}</h3>${l.slice(0, 3).map(row).join('')}${total > Math.min(3, l.length) ? `<button class="more" data-region="${id}">See all ${total} for ${name.toLowerCase()}</button>` : ''}</section>`).join('') : `<div class="list">${shown.map(row).join('')}</div>`}
+    ${list.length ? '' : `<p class="empty">There are no ${EQUIP[state.equip].toLowerCase()} exercises for ${ui.region ? `the ${parts[ui.region].label.toLowerCase()} part of ` : ''}${label(m).toLowerCase()} in this list. <button class="link" data-set="equip" data-value="gym">Show full gym</button></p>`}
+    ${!sections && list.length > shown.length ? `<button class="wide" data-all>Show all ${list.length}</button>` : ''}
+    ${split ? '<p class="note">Sorted by which part does the most work. The rest of the muscle still helps.</p>' : ''}`;
 }
 
 function week() {
@@ -123,7 +138,7 @@ function week() {
     ${state.week.map((d, i) => `
       <section class="day ${i === ui.day ? 'on' : ''}">
         <h3><button data-day="${i}" aria-pressed="${i === ui.day}"><b>${d.day}</b>${esc(d.title)}</button></h3>
-        <ul>${d.items.map((it, j) => `<li>${thumb(byName.get(it.name))}<span>${esc(it.name)}<small>${esc(it.sets)}</small></span>
+        <ul>${d.items.map((it, j) => `<li>${thumb(byName.get(it.name))}<span>${esc(it.name)}<small>${level(byName.get(it.name))}<span class="sets">${esc(it.sets)}</span></small></span>
           ${action('swap', `${i},${j}`, `Swap ${it.name}`)}${action('log', it.name, `Log ${it.name}`)}${action('drop', `${i},${j}`, `Remove ${it.name}`)}</li>`).join('')}</ul>
       </section>`).join('')}
     <p class="note">When you reach the top of the range on every set, add a little weight or one more rep next time.</p>
@@ -222,7 +237,9 @@ function render() {
   light();
 }
 function go(view) { ui.view = view; render(); }
-function pickMuscle(m, turn) {
+function pickMuscle(m, turn, region = null) {
+  if (region) state.part = 'lift';
+  ui.region = region;
   state.muscle = m;
   ui.all = false;
   save();
@@ -262,7 +279,14 @@ document.addEventListener('click', async (ev) => {
     ui.turn = 0;
     save(); $('#foodout').innerHTML = foodResult();
   } else if ('turnmeals' in d) { ui.turn += 1; $('#foodout').innerHTML = foodResult(); $('[data-turnmeals]').focus({ preventScroll: true }); }
-  else if ('all' in d) { ui.all = true; render(); }
+  else if ('region' in d) {
+    ui.region = d.region || null;
+    ui.all = false;
+    render();
+    $(`.parts [data-region="${d.region}"]`).focus({ preventScroll: true });
+    panel.parentElement.scrollTop = 0;
+    if (PARTS[state.muscle][ui.region]?.back) face(state.muscle, true);
+  } else if ('all' in d) { ui.all = true; render(); }
   else if ('build' in d) {
     if (state.week && !confirm('Rebuild your week? This replaces your current plan, including swaps.')) return;
     state.week = buildWeek(byName, state);
@@ -354,7 +378,7 @@ try {
   panel.innerHTML = '<p class="empty">The exercise list did not load. Reload the page to try again.</p>';
 }
 try {
-  body = await createBody($('#body'), { onPick: (m) => pickMuscle(m, false), onHover });
+  body = await createBody($('#body'), { onPick: (m, region) => pickMuscle(m, false, m === state.muscle && ui.view === 'train' ? region : null), onHover });
   $('#loading').remove();
   if (GROUPS[state.muscle].back) face(state.muscle);
   light();

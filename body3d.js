@@ -4,25 +4,31 @@ import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { groupOf } from './data.js';
+import { HALVES, PARTS } from './parts.js';
 import { createRig } from './rig.js';
 import { MOVES, STAND, duration, keyPose, poseAt, withBar } from './moves.js';
 
 const CELLS = 512; // the model paints itself from a strip of 512 colours, one per muscle or bone
 
 // Muscle fibres drawn in the shader, running along the bone each patch of skin hangs from.
-function dress(material) {
+function dress(material, split) {
   material.roughness = 0.52;
   material.onBeforeCompile = (s) => {
+    s.uniforms.split = { value: split };
     s.vertexShader = s.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vRest;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvRest = position;');
     s.fragmentShader = s.fragmentShader
       .replace('#include <common>', `#include <common>
         varying vec3 vRest;
+        uniform vec3 split[${split.length}]; // cell, height, cell of the lower half
         float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
         float noise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f);
           return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + 1.), f.x), f.y); }`)
-      .replace('#include <map_fragment>', `#include <map_fragment>
+      .replace('#include <map_fragment>', `vec2 spot = vMapUv;
+        for (int i = 0; i < ${split.length}; i++) if (floor(vMapUv.x * 512.) == split[i].x && vRest.y < split[i].y) spot.x = (split[i].z + .5) / 512.;
+        vec4 sampled = texture2D(map, spot);
+        diffuseColor *= sampled;
         float red = smoothstep(.02, .06, diffuseColor.r - diffuseColor.b);
         float across = vRest.x * 420. + vRest.z * 260.;
         float fibre = noise(vec2(across, vRest.y * 26.)) * .65 + noise(vec2(across * 2.3, vRest.y * 60.)) * .35;
@@ -30,6 +36,8 @@ function dress(material) {
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor += red * (.5 - fibre) * .3;');
   };
 }
+
+const bare = (id) => id.replace(/_[lr]$/, '');
 
 export async function createBody(canvas, { onPick, onHover }) {
   const calm = matchMedia('(prefers-reduced-motion: reduce)');
@@ -66,11 +74,20 @@ export async function createBody(canvas, { onPick, onHover }) {
   const paint = new Uint8Array(CELLS * 4);
   const strip = new THREE.DataTexture(paint, CELLS, 1);
   strip.colorSpace = THREE.SRGBColorSpace;
+  // Some muscles are one piece in the model but train as an upper and a lower half: the lower half gets a spare colour cell.
+  const spare = Array.from({ length: CELLS }, (_, i) => i).filter((i) => ![...data.structures, ...data.patches].some((s) => s.cell === i));
+  const halved = data.structures.filter((s) => HALVES.includes(bare(s.id)));
+  const heights = new Map(halved.map((s) => [s.cell, [Infinity, -Infinity]]));
+  for (const { geometry: { attributes: { uv, position } } } of meshes) for (let i = 0; i < uv.count; i++) {
+    const h = heights.get(Math.floor(uv.getX(i) * CELLS));
+    if (h) { const y = position.getY(i); h[0] = Math.min(h[0], y); h[1] = Math.max(h[1], y); }
+  }
+  const split = halved.map((s, i) => new THREE.Vector3(s.cell, (heights.get(s.cell)[0] + heights.get(s.cell)[1]) / 2, spare[i]));
   for (const m of meshes) {
     m.frustumCulled = false;
     m.castShadow = m.receiveShadow = true;
     m.material = new THREE.MeshStandardMaterial({ map: strip, roughness: 0.52 });
-    dress(m.material);
+    dress(m.material, split);
   }
   scene.add(model);
 
@@ -85,18 +102,24 @@ export async function createBody(canvas, { onPick, onHover }) {
   for (const s of data.structures) for (const id of s.surface ?? []) surfaces.set(id, s);
   for (const s of data.structures) {
     const muscle = s.layer === 'muscles' ? s : surfaces.get(s.id);
-    cells.set(s.cell, { name: (muscle ?? s).name, muscle: Boolean(muscle), sheet: s.layer === 'connective', groups: muscle ? [groupOf(muscle)].filter(Boolean) : [] });
+    cells.set(s.cell, { name: (muscle ?? s).name, muscle: Boolean(muscle), sheet: s.layer === 'connective', groups: muscle ? [groupOf(muscle)].filter(Boolean) : [], ids: muscle ? [bare(muscle.id)] : [] });
   }
   for (const p of data.patches) {
     const top = byId.get(p.covering);
     const own = cells.get(top.cell);
-    cells.set(p.cell, { ...own, groups: [...new Set([...own.groups, ...p.deep.map((id) => groupOf(byId.get(id))).filter(Boolean)])] });
+    cells.set(p.cell, { ...own, groups: [...new Set([...own.groups, ...p.deep.map((id) => groupOf(byId.get(id))).filter(Boolean)])], ids: [...own.ids, ...p.deep.map(bare)] });
+  }
+  for (const s of split) {
+    const own = cells.get(s.x);
+    cells.set(s.z, { ...own, ids: own.ids.map((id) => `${id}:bottom`) });
+    cells.set(s.x, { ...own, ids: own.ids.map((id) => `${id}:top`) });
   }
   const LOOK = { muscle: '#4a1512', sheet: '#5a413d', bone: '#3c4247', lit: '#ff4a2e', help: '#84301f' };
-  function show(main, helpers = []) {
+  /** Lights whole muscle groups, or only the structures in `lit`; the rest of the group then glows softly. */
+  function show(main, helpers = [], lit = []) {
     for (let i = 0; i < CELLS; i++) {
       const c = cells.get(i);
-      const hex = !c ? LOOK.bone : c.groups.some((g) => main.includes(g)) ? LOOK.lit : c.groups.some((g) => helpers.includes(g)) ? LOOK.help : c.muscle && !c.sheet ? LOOK.muscle : c.sheet ? LOOK.sheet : LOOK.bone;
+      const hex = !c ? LOOK.bone : (lit.length ? c.ids.some((id) => lit.includes(id)) : c.groups.some((g) => main.includes(g))) ? LOOK.lit : c.groups.some((g) => main.includes(g) || helpers.includes(g)) ? LOOK.help : c.muscle && !c.sheet ? LOOK.muscle : c.sheet ? LOOK.sheet : LOOK.bone;
       const n = parseInt(hex.slice(1), 16);
       paint.set([n >> 16, (n >> 8) & 255, n & 255, 255], i * 4);
     }
@@ -265,14 +288,20 @@ export async function createBody(canvas, { onPick, onHover }) {
     ray.setFromCamera(point, camera);
     if (moved) { for (const m of meshes) m.computeBoundingSphere(); moved = false; }
     const h = ray.intersectObjects(meshes, false)[0];
-    return h ? cells.get(Math.floor(h.uv.x * CELLS)) ?? null : null;
+    if (!h) return null;
+    const cell = Math.floor(h.uv.x * CELLS);
+    const half = split.find((s) => s.x === cell);
+    const low = half && h.object.geometry.attributes.position.getY(h.face.a) < half.y;
+    return cells.get(low ? half.z : cell) ?? null;
   }
   let down = null;
   canvas.addEventListener('pointerdown', (e) => { down = [e.clientX, e.clientY]; turning = null; });
   canvas.addEventListener('pointerup', (e) => {
     if (!down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 6) return;
     const c = hit(e);
-    if (c?.groups.length) onPick(c.groups[0]);
+    if (!c?.groups.length) return;
+    const [g] = c.groups;
+    onPick(g, Object.keys(PARTS[g] ?? {}).find((p) => PARTS[g][p].lit.includes(c.ids[0])) ?? null);
   });
   let looked = 0;
   canvas.addEventListener('pointermove', (e) => {
